@@ -1,0 +1,427 @@
+// EduManage database schema (PostgreSQL + Prisma)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────── Enums ─────────────
+
+enum Role {
+  ADMIN
+  TEACHER
+  STUDENT
+}
+
+enum AccountStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LEAVE
+}
+
+enum FeeStatus {
+  PENDING
+  PARTIAL
+  PAID
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  CARD
+  UPI
+  CHEQUE
+  OTHER
+}
+
+enum AnnouncementAudience {
+  ALL
+  TEACHERS
+  STUDENTS
+}
+
+enum Weekday {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+// ───────────── Identity ─────────────
+
+model User {
+  id           String        @id @default(cuid())
+  email        String        @unique
+  passwordHash String
+  name         String
+  role         Role
+  status       AccountStatus @default(ACTIVE)
+  lastLoginAt  DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  student             Student?
+  teacher             Teacher?
+  attendanceMarked    Attendance[]  @relation("AttendanceMarkedBy")
+  attendanceUpdated   Attendance[]  @relation("AttendanceUpdatedBy")
+  examinationsCreated Examination[] @relation("ExamCreatedBy")
+  resultsEntered      ExamResult[]  @relation("ResultEnteredBy")
+  paymentsRecorded    Payment[]     @relation("PaymentRecordedBy")
+  announcements       Announcement[]
+  auditLogs           AuditLog[]
+
+  @@index([role, status])
+}
+
+model Student {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  studentCode   String   @unique
+  phone         String?
+  dateOfBirth   DateTime @db.Date
+  gender        Gender
+  address       String?
+  guardianName  String
+  guardianPhone String
+  admissionDate DateTime @db.Date
+  imageUrl      String?
+  departmentId  String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department Department   @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  enrollments Enrollment[]
+  attendance  Attendance[]
+  results     ExamResult[]
+  fees        Fee[]
+
+  @@index([departmentId])
+}
+
+model Teacher {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  employeeCode  String   @unique
+  phone         String?
+  qualification String?
+  joinedAt      DateTime @db.Date
+  imageUrl      String?
+  departmentId  String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department   Department?    @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  classSubjects ClassSubject[]
+
+  @@index([departmentId])
+}
+
+// ───────────── Academic structure ─────────────
+
+model Department {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  code        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  students Student[]
+  teachers Teacher[]
+  courses  Course[]
+  subjects Subject[]
+}
+
+model Course {
+  id            String   @id @default(cuid())
+  name          String
+  code          String   @unique
+  description   String?
+  durationYears Int      @default(1)
+  departmentId  String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  department    Department     @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  classes       Class[]
+  feeStructures FeeStructure[]
+
+  @@index([departmentId])
+}
+
+model AcademicYear {
+  id        String   @id @default(cuid())
+  label     String   @unique
+  startDate DateTime @db.Date
+  endDate   DateTime @db.Date
+  isCurrent Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  classes       Class[]
+  enrollments   Enrollment[]
+  feeStructures FeeStructure[]
+}
+
+model Class {
+  id             String   @id @default(cuid())
+  name           String
+  section        String   @default("A")
+  capacity       Int?
+  courseId       String
+  academicYearId String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  course       Course         @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear   @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  enrollments  Enrollment[]
+  classSubjects ClassSubject[]
+  attendance   Attendance[]
+
+  @@unique([name, section, academicYearId])
+  @@index([courseId])
+  @@index([academicYearId])
+}
+
+model Subject {
+  id           String   @id @default(cuid())
+  name         String
+  code         String   @unique
+  description  String?
+  departmentId String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  department    Department     @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  classSubjects ClassSubject[]
+
+  @@index([departmentId])
+}
+
+// A subject taught in a class by a teacher. This is the teacher-assignment table.
+model ClassSubject {
+  id        String   @id @default(cuid())
+  classId   String
+  subjectId String
+  teacherId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  class         Class         @relation(fields: [classId], references: [id], onDelete: Cascade)
+  subject       Subject       @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  teacher       Teacher?      @relation(fields: [teacherId], references: [id], onDelete: SetNull)
+  examinations  Examination[]
+  timetableSlots Timetable[]
+
+  @@unique([classId, subjectId])
+  @@index([teacherId])
+}
+
+// A student's membership of a class in an academic year (source of truth for class).
+model Enrollment {
+  id             String   @id @default(cuid())
+  studentId      String
+  classId        String
+  academicYearId String
+  rollNumber     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  student      Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  class        Class        @relation(fields: [classId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+
+  @@unique([studentId, academicYearId])
+  @@index([classId])
+}
+
+// ───────────── Attendance ─────────────
+
+model Attendance {
+  id          String           @id @default(cuid())
+  studentId   String
+  classId     String
+  date        DateTime         @db.Date
+  status      AttendanceStatus
+  remarks     String?
+  markedById  String
+  updatedById String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  student   Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  class     Class   @relation(fields: [classId], references: [id], onDelete: Cascade)
+  markedBy  User    @relation("AttendanceMarkedBy", fields: [markedById], references: [id], onDelete: Restrict)
+  updatedBy User?   @relation("AttendanceUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  // One record per student per day (database-level duplicate guard)
+  @@unique([studentId, date])
+  @@index([classId, date])
+}
+
+// ───────────── Examinations ─────────────
+
+model Examination {
+  id             String   @id @default(cuid())
+  name           String
+  classSubjectId String
+  examDate       DateTime @db.Date
+  maxMarks       Int
+  passMarks      Int
+  createdById    String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  classSubject ClassSubject @relation(fields: [classSubjectId], references: [id], onDelete: Cascade)
+  createdBy    User         @relation("ExamCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  results      ExamResult[]
+
+  @@index([classSubjectId, examDate])
+}
+
+// Grade and percentage are derived from marksObtained and maxMarks (not stored twice).
+model ExamResult {
+  id            String   @id @default(cuid())
+  examinationId String
+  studentId     String
+  marksObtained Decimal  @db.Decimal(6, 2)
+  remarks       String?
+  enteredById   String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  examination Examination @relation(fields: [examinationId], references: [id], onDelete: Cascade)
+  student     Student     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  enteredBy   User        @relation("ResultEnteredBy", fields: [enteredById], references: [id], onDelete: Restrict)
+
+  @@unique([examinationId, studentId])
+  @@index([studentId])
+}
+
+// ───────────── Fees and payments ─────────────
+
+model FeeStructure {
+  id             String   @id @default(cuid())
+  name           String
+  description    String?
+  amount         Decimal  @db.Decimal(10, 2)
+  academicYearId String
+  courseId       String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  course       Course?      @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  fees         Fee[]
+
+  @@unique([name, academicYearId])
+}
+
+model Fee {
+  id             String    @id @default(cuid())
+  studentId      String
+  feeStructureId String
+  amount         Decimal   @db.Decimal(10, 2)
+  dueDate        DateTime  @db.Date
+  status         FeeStatus @default(PENDING)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  student      Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  feeStructure FeeStructure @relation(fields: [feeStructureId], references: [id], onDelete: Restrict)
+  payments     Payment[]
+
+  @@unique([studentId, feeStructureId])
+  @@index([status, dueDate])
+}
+
+// Payments are financial records: a fee with payments cannot be deleted (Restrict).
+model Payment {
+  id              String        @id @default(cuid())
+  feeId           String
+  amount          Decimal       @db.Decimal(10, 2)
+  paidAt          DateTime      @db.Date
+  method          PaymentMethod
+  referenceNumber String?       @unique
+  notes           String?
+  recordedById    String
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  fee        Fee  @relation(fields: [feeId], references: [id], onDelete: Restrict)
+  recordedBy User @relation("PaymentRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@index([feeId])
+  @@index([paidAt])
+}
+
+// ───────────── Communication and scheduling ─────────────
+
+model Announcement {
+  id          String               @id @default(cuid())
+  title       String
+  body        String               @db.Text
+  audience    AnnouncementAudience @default(ALL)
+  authorId    String
+  publishedAt DateTime             @default(now())
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  author User @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([audience, publishedAt])
+}
+
+model Timetable {
+  id             String   @id @default(cuid())
+  classSubjectId String
+  dayOfWeek      Weekday
+  startTime      String   // "HH:mm"
+  endTime        String   // "HH:mm"
+  room           String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  classSubject ClassSubject @relation(fields: [classSubjectId], references: [id], onDelete: Cascade)
+
+  @@unique([classSubjectId, dayOfWeek, startTime])
+  @@index([dayOfWeek])
+}
+
+// Feeds the "Recent activities" panels.
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  action    String
+  entity    String
+  entityId  String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([entity, entityId])
+}
